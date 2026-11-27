@@ -1,0 +1,10 @@
+# per-machine state written by the app and the scripts
+settings.json
+schedule.json
+schedule.pending.json
+apply-result.txt
+gui-error.log
+*.log
+*.flag
+*.png
+!docs/*.png

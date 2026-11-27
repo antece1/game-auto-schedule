@@ -1,0 +1,89 @@
+# BetterGI-Auto.ps1 - started by Task Scheduler (times and -RunMinutes are set in the desktop app
+# GameAuto, C:\GameAuto\GameAuto.ps1, which registers these jobs via C:\GameAuto\Apply-Schedule.ps1):
+#   "BetterGI OneDragon Morning"  normal run (default 08:00)
+#   "BetterGI OneDragon Backup"   evening run with -Backup (default 22:30), only if today's run did not finish
+# Starts BetterGI one-dragon (selected config), lets it run for $RunMinutes minutes,
+# then closes BetterGI and the Genshin client. Log: C:\BetterGI-Auto\BetterGI-Auto.log
+# Flags in this folder (old ones are deleted automatically):
+#   skip-YYYY-MM-DD.flag  skip that day completely (one-dragon was run by hand)
+#   done-YYYY-MM-DD.flag  written after a full run; makes the evening backup skip
+# Keep this file ASCII-only (Windows PowerShell 5.1 misreads UTF-8 without BOM).
+param(
+  [int]$RunMinutes = 30,
+  [switch]$Backup,
+  [switch]$DryRun
+)
+$ErrorActionPreference = 'Continue'
+$log = Join-Path $PSScriptRoot 'BetterGI-Auto.log'
+function Write-Log([string]$msg) {
+  ('{0} {1}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $msg) | Out-File -FilePath $log -Append -Encoding ascii
+}
+$exe = 'C:\Program Files\BetterGI\BetterGI.exe'
+$stopNames = 'BetterGI', 'GenshinImpact', 'YuanShen'
+
+Write-Log "=== start: run $RunMinutes min (Backup=$Backup DryRun=$DryRun) ==="
+
+$today = (Get-Date).ToString('yyyy-MM-dd')
+foreach ($kind in 'skip', 'done') {
+  Get-ChildItem -Path $PSScriptRoot -Filter "$kind-*.flag" -ErrorAction SilentlyContinue |
+    Where-Object { $_.BaseName -lt "$kind-$today" } | Remove-Item -Force -ErrorAction SilentlyContinue
+}
+$skipFlag = Join-Path $PSScriptRoot "skip-$today.flag"
+$doneFlag = Join-Path $PSScriptRoot "done-$today.flag"
+
+if (Test-Path $skipFlag) {
+  Write-Log "skip flag found ($skipFlag): not running today"
+  Write-Log "=== end (skipped) ==="
+  return
+}
+if ($Backup -and (Test-Path $doneFlag)) {
+  Write-Log "backup run: today's run already finished ($doneFlag), nothing to do"
+  Write-Log "=== end (skipped) ==="
+  return
+}
+# The lock screen (LogonUI) blocks all input to the game, so a run would only fail.
+if (Get-Process -Name LogonUI -ErrorAction SilentlyContinue) {
+  Write-Log "screen is locked (LogonUI running): BetterGI cannot control the game, not running now"
+  Write-Log "=== end (locked) ==="
+  return
+}
+
+if ($DryRun) {
+  Write-Log "DryRun: would run '$exe startOneDragon', wait $RunMinutes min, stop: $($stopNames -join ', '), then write $doneFlag"
+  foreach ($n in $stopNames) { Get-Process -Name $n -ErrorAction SilentlyContinue | ForEach-Object { Write-Log "DryRun: currently running $($_.ProcessName) pid $($_.Id)" } }
+  Write-Log "=== end (dry run) ==="
+  return
+}
+
+try {
+  Start-Process -FilePath $exe -ArgumentList 'startOneDragon' -WorkingDirectory (Split-Path $exe) -ErrorAction Stop
+  Write-Log "started BetterGI startOneDragon"
+} catch {
+  Write-Log "ERROR starting BetterGI: $($_.Exception.Message)"
+  return
+}
+
+$end = (Get-Date).AddMinutes($RunMinutes)
+$lockedSeen = $false
+while ((Get-Date) -lt $end) {
+  Start-Sleep -Seconds 30
+  if (-not $lockedSeen -and (Get-Process -Name LogonUI -ErrorAction SilentlyContinue)) {
+    $lockedSeen = $true
+    Write-Log "WARNING: screen got locked during the run"
+  }
+}
+
+Write-Log "time is up ($RunMinutes min): closing BetterGI and Genshin"
+foreach ($n in $stopNames) {
+  Get-Process -Name $n -ErrorAction SilentlyContinue | ForEach-Object {
+    Write-Log "stopping $($_.ProcessName) pid $($_.Id)"
+    Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+  }
+}
+if ($lockedSeen) {
+  Write-Log "screen was locked during the run: not writing the done flag (the evening backup will run again)"
+} else {
+  Set-Content -Path $doneFlag -Value ("finished " + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) -Encoding ascii
+  Write-Log "wrote $doneFlag"
+}
+Write-Log "=== end ==="
