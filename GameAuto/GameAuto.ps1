@@ -34,6 +34,7 @@ $Str = @{
   p_early        = @('{0}：开始得太早，唤醒/同步会跨到前一天。请从 00:10 以后开始。', '{0}: starts too early, so the wake-up/sync would fall on the previous day. Start at 00:10 or later.')
   p_midnight     = @('{0}：原神会跑过午夜，请提前开始或缩短时间。', '{0}: Genshin would run past midnight. Start earlier or make the run shorter.')
   p_overlap      = @('{0}：绝区零 {1} 开始时会先关掉原神，原神只能跑 {2} 分钟（设的是 {3} 分钟）。可以点「紧接原神」。', '{0}: ZZZ starts at {1} and closes Genshin first, so Genshin only gets {2} min (set to {3} min). Click "After Genshin".')
+  p_nextday      = @('晚上补跑要到第二天 {0} 才结束，撞上了第二天早上 {1} 的唤醒。请提前开始或缩短时间。', 'The evening backup only ends at {0} the next day, which runs into the next morning''s wake-up at {1}. Start earlier or make the run shorter.')
   p_order        = @('晚上补跑要排在早上之后：晚上 {0} 就唤醒了，但早上要到约 {1} 才跑完。', 'The evening backup must come after the morning run: the evening wake-up is at {0}, but the morning run only ends around {1}.')
   no_conflict    = @('✓ 时间安排没有冲突。', '✓ No time conflicts.')
   # 色块状态
@@ -76,6 +77,11 @@ $Str = @{
   run_for        = @('跑', 'run')
   minutes        = @('分钟', 'min')
   chain          = @('紧接原神', 'After Genshin')
+  sleep_after    = @('跑完睡眠', 'Sleep when done')
+  sleep_tip      = @('勾上：跑完后没人用电脑 5 分钟，就让电脑睡眠（电脑本来开着也会睡）。不勾：只有电脑是被唤醒来跑的，才会睡回去。',
+                     'On: after the runs, once nobody has used the PC for 5 min, it goes to sleep (even if it was already on). Off: it only goes back to sleep if it was woken up for the runs.')
+  mark_sleep     = @('☾ 睡眠', '☾ Sleep')
+  line_sleep     = @('跑完睡眠', 'sleep when done')
   apply          = @('保存并应用（会弹管理员确认）', 'Save & apply (asks for admin)')
   revert         = @('撤销改动', 'Undo changes')
   default        = @('恢复默认时间', 'Reset to default times')
@@ -202,8 +208,8 @@ function Get-NowMin { $n = Get-Date; $n.Hour * 60 + $n.Minute }
 
 function New-DefaultSchedule {
   [pscustomobject]@{
-    morning = [pscustomobject]@{ bgiEnabled = $true; bgiStart = '08:00'; bgiMinutes = 30; zzzEnabled = $true; zzzStart = '08:30' }
-    evening = [pscustomobject]@{ bgiEnabled = $true; bgiStart = '22:30'; bgiMinutes = 30; zzzEnabled = $true; zzzStart = '23:05' }
+    morning = [pscustomobject]@{ bgiEnabled = $true; bgiStart = '08:00'; bgiMinutes = 30; zzzEnabled = $true; zzzStart = '08:30'; sleepAfter = $true }
+    evening = [pscustomobject]@{ bgiEnabled = $true; bgiStart = '22:30'; bgiMinutes = 30; zzzEnabled = $true; zzzStart = '23:05'; sleepAfter = $true }
   }
 }
 function Read-Schedule {
@@ -212,7 +218,7 @@ function Read-Schedule {
     try {
       $j = Get-Content $SchedFile -Raw -Encoding UTF8 | ConvertFrom-Json
       foreach ($slot in 'morning', 'evening') {
-        foreach ($p in 'bgiEnabled', 'bgiStart', 'bgiMinutes', 'zzzEnabled', 'zzzStart') {
+        foreach ($p in 'bgiEnabled', 'bgiStart', 'bgiMinutes', 'zzzEnabled', 'zzzStart', 'sleepAfter') {
           if ($null -ne $j.$slot.$p) { $d.$slot.$p = $j.$slot.$p }
         }
       }
@@ -243,7 +249,8 @@ function Get-Problems($sch) {
     $s = $sch.$slot; $d = Get-Derived $s; $n = $names[$slot]
     if (-not $d.any) { continue }
     if ($d.wake -lt 0 -or ($s.zzzEnabled -and $d.sync -lt 0)) { $list.Add(@{ L = 'error'; T = ((T 'p_early') -f $n) }) }
-    if ($s.bgiEnabled -and $d.bgiEnd -gt 1440) { $list.Add(@{ L = 'error'; T = ((T 'p_midnight') -f $n) }) }
+    # 早上那段不能跨午夜；晚上补跑可以跑到第二天凌晨（下面再查会不会撞上第二天早上）
+    if ($slot -eq 'morning' -and $s.bgiEnabled -and $d.bgiEnd -gt 1440) { $list.Add(@{ L = 'error'; T = ((T 'p_midnight') -f $n) }) }
     if ($s.bgiEnabled -and $s.zzzEnabled -and $d.zzzStart -lt $d.bgiEnd) {
       $left = [Math]::Max(0, $d.zzzStart - $d.bgiStart)
       $list.Add(@{ L = 'warn'; T = ((T 'p_overlap') -f $n, (Format-Min $d.zzzStart), $left, $s.bgiMinutes) })
@@ -253,6 +260,9 @@ function Get-Problems($sch) {
   if ($dm.any -and $de.any) {
     $last = Get-LastMin $m $dm
     if ($de.wake -lt $last) { $list.Add(@{ L = 'error'; T = ((T 'p_order') -f (Format-Min $de.wake), (Format-Min $last)) }) }
+    # 晚上跑过午夜：要在第二天早上唤醒之前结束
+    $eLast = Get-LastMin $e $de
+    if ($eLast -gt 1440 -and ($eLast - 1440) -gt $dm.wake) { $list.Add(@{ L = 'error'; T = ((T 'p_nextday') -f (Format-Min $eLast), (Format-Min $dm.wake)) }) }
   }
   , $list
 }
@@ -460,6 +470,7 @@ $xamlText = @'
                   <CheckBox x:Name="MZzzOn" Content="{{zzz}}"/>
                   <TextBlock Text="{{start}}" Margin="8,0,0,0"/><ComboBox x:Name="MZzzStart"/>
                   <Button x:Name="MChain" Content="{{chain}}" Padding="8,3"/>
+                  <CheckBox x:Name="MSleep" Content="{{sleep_after}}" Margin="18,0,0,0" ToolTip="{{sleep_tip}}"/>
                 </WrapPanel>
                 <Border BorderBrush="#EEF1F5" BorderThickness="1" CornerRadius="8" Background="#FAFBFC">
                   <Canvas x:Name="MCanvas" Height="124" ClipToBounds="True"/>
@@ -479,6 +490,7 @@ $xamlText = @'
                   <CheckBox x:Name="EZzzOn" Content="{{zzz}}"/>
                   <TextBlock Text="{{start}}" Margin="8,0,0,0"/><ComboBox x:Name="EZzzStart"/>
                   <Button x:Name="EChain" Content="{{chain}}" Padding="8,3"/>
+                  <CheckBox x:Name="ESleep" Content="{{sleep_after}}" Margin="18,0,0,0" ToolTip="{{sleep_tip}}"/>
                 </WrapPanel>
                 <Border BorderBrush="#EEF1F5" BorderThickness="1" CornerRadius="8" Background="#FAFBFC">
                   <Canvas x:Name="ECanvas" Height="124" ClipToBounds="True"/>
@@ -565,8 +577,8 @@ $xamlText = [regex]::Replace($xamlText, '\{\{(\w+)\}\}', { param($mt) [System.Se
 [xml]$xaml = $xamlText
 $win = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 $ui = @{}
-foreach ($n in 'ClockText', 'StateBadge', 'StateText', 'LangBtn', 'Tabs', 'MDerived', 'EDerived', 'MBgiOn', 'MBgiStart', 'MBgiMin', 'MZzzOn', 'MZzzStart', 'MChain', 'MCanvas',
-               'EBgiOn', 'EBgiStart', 'EBgiMin', 'EZzzOn', 'EZzzStart', 'EChain', 'ECanvas', 'Problems', 'ApplyBtn', 'RevertBtn', 'DefaultBtn',
+foreach ($n in 'ClockText', 'StateBadge', 'StateText', 'LangBtn', 'Tabs', 'MDerived', 'EDerived', 'MBgiOn', 'MBgiStart', 'MBgiMin', 'MZzzOn', 'MZzzStart', 'MChain', 'MSleep', 'MCanvas',
+               'EBgiOn', 'EBgiStart', 'EBgiMin', 'EZzzOn', 'EZzzStart', 'EChain', 'ESleep', 'ECanvas', 'Problems', 'ApplyBtn', 'RevertBtn', 'DefaultBtn',
                'BgiToday', 'BgiSkip', 'BgiUnskip', 'BgiRun', 'ZzzToday', 'ZzzSkip', 'ZzzUnskip', 'ZzzRun', 'SigninBtn', 'SigninText', 'RefreshBtn', 'TaskList',
                'LogPick', 'LogRefresh', 'LogOpen', 'LogBox') {
   $ui[$n] = $win.FindName($n)
@@ -700,6 +712,12 @@ function Draw-Slot($cv, [string]$slot, $sch) {
     Add-Text $cv $sx 3 ((T 'mark_sync') -f (Format-Min $d.sync)) (New-Brush $C.sync) 11.5 $true 0 $al
   }
 
+  # 跑完睡眠：在最后一个游戏结束处画一个标记
+  if ($s.sleepAfter -and $d.any) {
+    $xe = TX (Get-LastMin $s $d)
+    Add-Text $cv ($xe - 2) 3 (T 'mark_sleep') (New-Brush $C.wake) 11.5 $true 0 'Right'
+  }
+
   # 现在
   $now = Get-NowMin
   if ($now -ge $from -and $now -le $to) {
@@ -726,6 +744,7 @@ function Set-UiSchedule($sch) {
       $k = $p[0]; $s = $p[1]
       $ui["${k}BgiOn"].IsChecked = [bool]$s.bgiEnabled
       $ui["${k}ZzzOn"].IsChecked = [bool]$s.zzzEnabled
+      $ui["${k}Sleep"].IsChecked = [bool]$s.sleepAfter
       Set-Combo $ui["${k}BgiStart"] ([string]$s.bgiStart)
       Set-Combo $ui["${k}BgiMin"] ([string]$s.bgiMinutes)
       Set-Combo $ui["${k}ZzzStart"] ([string]$s.zzzStart)
@@ -739,6 +758,7 @@ function Get-UiSlot([string]$k) {
     bgiMinutes = [int]$ui["${k}BgiMin"].SelectedItem
     zzzEnabled = [bool]$ui["${k}ZzzOn"].IsChecked
     zzzStart = [string]$ui["${k}ZzzStart"].SelectedItem
+    sleepAfter = [bool]$ui["${k}Sleep"].IsChecked
   }
 }
 function Get-UiSchedule { [pscustomobject]@{ morning = (Get-UiSlot 'M'); evening = (Get-UiSlot 'E') } }
@@ -751,6 +771,7 @@ function Format-SlotLine($s) {
   $parts += (T 'line_wake') -f (Format-Min $d.wake)
   if ($s.bgiEnabled) { $parts += (T 'line_bgi') -f $s.bgiStart, $s.bgiMinutes }
   if ($s.zzzEnabled) { $parts += (T 'line_sync') -f (Format-Min $d.sync); $parts += (T 'line_zzz') -f $s.zzzStart }
+  if ($s.sleepAfter) { $parts += T 'line_sleep' }
   $parts -join ' → '
 }
 
@@ -878,7 +899,7 @@ function Invoke-Safe([scriptblock]$sb) {
 function On-Changed { if (-not $script:Loading) { Invoke-Safe { Update-Schedule } } }
 
 foreach ($n in 'MBgiStart', 'MBgiMin', 'MZzzStart', 'EBgiStart', 'EBgiMin', 'EZzzStart') { $ui[$n].Add_SelectionChanged({ On-Changed }) }
-foreach ($n in 'MBgiOn', 'MZzzOn', 'EBgiOn', 'EZzzOn') { $ui[$n].Add_Click({ On-Changed }) }
+foreach ($n in 'MBgiOn', 'MZzzOn', 'EBgiOn', 'EZzzOn', 'MSleep', 'ESleep') { $ui[$n].Add_Click({ On-Changed }) }
 $ui.MCanvas.Add_SizeChanged({ On-Changed })
 $ui.ECanvas.Add_SizeChanged({ On-Changed })
 

@@ -3,7 +3,8 @@
 # a few minutes before that slot's first game run. Times come from C:\GameAuto\schedule.json
 # (edited in the desktop app "GameAuto" / C:\GameAuto\GameAuto.ps1).
 # Keeps the PC and the screen awake while the game runs need it, then, if this task woke the PC
-# from sleep and nobody has used it since, puts it back to sleep.
+# from sleep, or "sleep when done" (sleepAfter in schedule.json) is on, and nobody has used it
+# for 5 minutes, puts it to sleep. Evening runs may go past midnight.
 #   Morning: BetterGI run, HoYoLAB sync, ZZZ run (always, unless a skip flag exists)
 #   Evening: backup runs, only for a game whose run did not finish today
 # "Finished" = done-YYYY-MM-DD.flag in C:\BetterGI-Auto / C:\ZZZ-Auto; skip-YYYY-MM-DD.flag skips a day.
@@ -40,12 +41,12 @@ $today = $now.ToString('yyyy-MM-dd')
 $evening = ($Slot -eq 'Evening')
 
 # Schedule (defaults if the file is missing or broken)
-$s = if ($evening) { [pscustomobject]@{ bgiEnabled = $true; bgiStart = '22:30'; bgiMinutes = 30; zzzEnabled = $true; zzzStart = '23:05' } }
-     else { [pscustomobject]@{ bgiEnabled = $true; bgiStart = '08:00'; bgiMinutes = 30; zzzEnabled = $true; zzzStart = '08:30' } }
+$s = if ($evening) { [pscustomobject]@{ bgiEnabled = $true; bgiStart = '22:30'; bgiMinutes = 30; zzzEnabled = $true; zzzStart = '23:05'; sleepAfter = $true } }
+     else { [pscustomobject]@{ bgiEnabled = $true; bgiStart = '08:00'; bgiMinutes = 30; zzzEnabled = $true; zzzStart = '08:30'; sleepAfter = $true } }
 try {
   $cfg = Get-Content (Join-Path $PSScriptRoot 'schedule.json') -Raw -Encoding UTF8 | ConvertFrom-Json
   $c = if ($evening) { $cfg.evening } else { $cfg.morning }
-  foreach ($p in 'bgiEnabled', 'bgiStart', 'bgiMinutes', 'zzzEnabled', 'zzzStart') { if ($null -ne $c.$p) { $s.$p = $c.$p } }
+  foreach ($p in 'bgiEnabled', 'bgiStart', 'bgiMinutes', 'zzzEnabled', 'zzzStart', 'sleepAfter') { if ($null -ne $c.$p) { $s.$p = $c.$p } }
 } catch { Write-Log "WARNING: could not read schedule.json, using defaults: $($_.Exception.Message)" }
 function At([string]$hhmm) { $p = $hhmm.Split(':'); $now.Date.AddHours([int]$p[0]).AddMinutes([int]$p[1]) }
 $bgiStart = At $s.bgiStart
@@ -104,12 +105,15 @@ if ($needZzz) {
 [void][PcWake]::SetThreadExecutionState($ES_CONTINUOUS)
 Write-Log 'runs are over: released keep-awake'
 
-if ($justWoke) {
-  # This task woke the PC: send it back to sleep once nobody has touched it for 5 minutes (wait up to 20 min).
+$sleepAfter = [bool]$s.sleepAfter
+if ($justWoke -or $sleepAfter) {
+  # "Sleep when done" is on, or this task woke the PC: put it to sleep once nobody has touched it
+  # for 5 minutes (wait up to 20 min; if someone keeps using it, leave it on).
+  Write-Log "sleep after the runs: sleepAfter=$sleepAfter woke=$justWoke"
   $giveUp = (Get-Date).AddMinutes(20)
   while (((Get-Date) -lt $giveUp) -and ([PcWake]::IdleSeconds() -lt 300)) { Start-Sleep -Seconds 30 }
   if ([PcWake]::IdleSeconds() -ge 300) { Enter-Sleep } else { Write-Log 'someone is using the PC: staying awake' }
 } else {
-  Write-Log 'the PC was already on before this run: leaving it on'
+  Write-Log 'the PC was already on before this run and "sleep when done" is off: leaving it on'
 }
 Write-Log '=== end ==='

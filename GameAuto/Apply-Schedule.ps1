@@ -147,7 +147,7 @@ try {
     $backup = if ($slot -eq 'Evening') { ' -Backup' } else { '' }
 
     $wakeName = "GameAuto Wake $slot"
-    Register-Xml $wakeName (New-TaskXml $sid 'LeastPrivilege' $conhost ("--headless `"$ps`" -NoProfile -ExecutionPolicy Bypass -File `"$root\PC-Wake.ps1`" -Slot $slot") $root $wake ($bgiOn -or $zzzOn) 'PT5H' 7 "GameAuto: wakes the PC for the $slot game runs and keeps it awake (C:\GameAuto\PC-Wake.ps1).") "$(Get-Hm $wake) on=$($bgiOn -or $zzzOn)"
+    Register-Xml $wakeName (New-TaskXml $sid 'LeastPrivilege' $conhost ("--headless `"$ps`" -NoProfile -ExecutionPolicy Bypass -File `"$root\PC-Wake.ps1`" -Slot $slot") $root $wake ($bgiOn -or $zzzOn) 'PT8H' 7 "GameAuto: wakes the PC for the $slot game runs and keeps it awake (C:\GameAuto\PC-Wake.ps1).") "$(Get-Hm $wake) on=$($bgiOn -or $zzzOn)"
 
     $bgiName = if ($slot -eq 'Morning') { 'BetterGI OneDragon Morning' } else { 'BetterGI OneDragon Backup' }
     Register-Xml $bgiName (New-TaskXml $sid 'HighestAvailable' $ps ("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"C:\BetterGI-Auto\BetterGI-Auto.ps1`" -RunMinutes $bm$backup") 'C:\BetterGI-Auto' $b $bgiOn ("PT{0}M" -f ($bm + 15)) 4 "GameAuto: BetterGI one-dragon for $bm min ($slot$(if ($backup) { ', only if the morning run did not finish' }))." ) "$(Get-Hm $b) for $bm min on=$bgiOn"
