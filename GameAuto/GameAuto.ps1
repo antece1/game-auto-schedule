@@ -87,9 +87,11 @@ $Str = @{
   default        = @('恢复默认时间', 'Reset to default times')
   note           = @('说明：唤醒 = 最早那个游戏开始前 5 分钟；HoYoLAB 同步 = 绝区零开始前 5 分钟。绝区零开始时会先关掉原神。浅色的绝区零色块是按上次用时估计的长度。晚上请让电脑「睡眠」，不要「关机」——关机后什么都不会跑。',
                      'Notes: wake-up = 5 min before the first game starts; HoYoLAB sync = 5 min before ZZZ starts. ZZZ closes Genshin when it starts. The faded end of the ZZZ block is an estimate from the last run time. At night put the PC to sleep, do not shut it down — nothing runs on a PC that is off.')
-  skip_today     = @('今天跳过', 'Skip today')
+  skip_today     = @('今天跳过/已经跑过了', 'Skip today / already ran')
   unskip         = @('取消跳过', 'Undo skip')
   run_now        = @('现在运行', 'Run now')
+  undone         = @('取消已完成', 'Undo done')
+  q_undone       = @("取消{0}今天的「已完成」吗？`n`n取消后晚上补跑会再跑一次（如果补跑开着）。", "Clear today's ""done"" mark for {0}?`n`nThe evening backup will then run again (if it is on).")
   signin_btn     = @('打开登录设置', 'Open sign-in settings')
   signin_title   = @('电脑醒来后要不要登录', 'Sign-in after the PC wakes')
   refresh        = @('刷新', 'Refresh')
@@ -517,12 +519,12 @@ $xamlText = @'
                 <TextBlock Grid.Row="0" Text="{{genshin}}" FontSize="16" FontWeight="Bold" Foreground="#2563EB"/>
                 <TextBlock Grid.Row="0" Grid.Column="1" x:Name="BgiToday" TextWrapping="Wrap" Margin="0,0,10,0"/>
                 <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal">
-                  <Button x:Name="BgiSkip" Content="{{skip_today}}"/><Button x:Name="BgiUnskip" Content="{{unskip}}"/><Button x:Name="BgiRun" Content="{{run_now}}" Margin="0"/>
+                  <Button x:Name="BgiSkip" Content="{{skip_today}}"/><Button x:Name="BgiUnskip" Content="{{unskip}}"/><Button x:Name="BgiUndone" Content="{{undone}}"/><Button x:Name="BgiRun" Content="{{run_now}}" Margin="0"/>
                 </StackPanel>
                 <TextBlock Grid.Row="2" Text="{{zzz}}" FontSize="16" FontWeight="Bold" Foreground="#D97706"/>
                 <TextBlock Grid.Row="2" Grid.Column="1" x:Name="ZzzToday" TextWrapping="Wrap" Margin="0,0,10,0"/>
                 <StackPanel Grid.Row="2" Grid.Column="2" Orientation="Horizontal">
-                  <Button x:Name="ZzzSkip" Content="{{skip_today}}"/><Button x:Name="ZzzUnskip" Content="{{unskip}}"/><Button x:Name="ZzzRun" Content="{{run_now}}" Margin="0"/>
+                  <Button x:Name="ZzzSkip" Content="{{skip_today}}"/><Button x:Name="ZzzUnskip" Content="{{unskip}}"/><Button x:Name="ZzzUndone" Content="{{undone}}"/><Button x:Name="ZzzRun" Content="{{run_now}}" Margin="0"/>
                 </StackPanel>
               </Grid>
             </Border>
@@ -579,7 +581,7 @@ $win = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeRe
 $ui = @{}
 foreach ($n in 'ClockText', 'StateBadge', 'StateText', 'LangBtn', 'Tabs', 'MDerived', 'EDerived', 'MBgiOn', 'MBgiStart', 'MBgiMin', 'MZzzOn', 'MZzzStart', 'MChain', 'MSleep', 'MCanvas',
                'EBgiOn', 'EBgiStart', 'EBgiMin', 'EZzzOn', 'EZzzStart', 'EChain', 'ESleep', 'ECanvas', 'Problems', 'ApplyBtn', 'RevertBtn', 'DefaultBtn',
-               'BgiToday', 'BgiSkip', 'BgiUnskip', 'BgiRun', 'ZzzToday', 'ZzzSkip', 'ZzzUnskip', 'ZzzRun', 'SigninBtn', 'SigninText', 'RefreshBtn', 'TaskList',
+               'BgiToday', 'BgiSkip', 'BgiUnskip', 'BgiUndone', 'BgiRun', 'ZzzToday', 'ZzzSkip', 'ZzzUnskip', 'ZzzUndone', 'ZzzRun', 'SigninBtn', 'SigninText', 'RefreshBtn', 'TaskList',
                'LogPick', 'LogRefresh', 'LogOpen', 'LogBox') {
   $ui[$n] = $win.FindName($n)
 }
@@ -841,11 +843,12 @@ function Get-TodayText([string]$game) {
 }
 
 function Update-Today {
-  foreach ($g in @(@('bgi', 'BgiToday', 'BgiSkip', 'BgiUnskip'), @('zzz', 'ZzzToday', 'ZzzSkip', 'ZzzUnskip'))) {
+  foreach ($g in @(@('bgi', 'BgiToday', 'BgiSkip', 'BgiUnskip', 'BgiUndone'), @('zzz', 'ZzzToday', 'ZzzSkip', 'ZzzUnskip', 'ZzzUndone'))) {
     $r = Get-TodayText $g[0]
     $ui[$g[1]].Text = $r.T; $ui[$g[1]].Foreground = New-Brush $r.C
-    $skip = (Get-Flag $(if ($g[0] -eq 'bgi') { $BgiDir } else { $ZzzDir })).Skip
-    $ui[$g[2]].IsEnabled = -not $skip; $ui[$g[3]].IsEnabled = $skip
+    $fl = Get-Flag $(if ($g[0] -eq 'bgi') { $BgiDir } else { $ZzzDir })
+    $ui[$g[2]].IsEnabled = -not $fl.Skip; $ui[$g[3]].IsEnabled = $fl.Skip
+    $ui[$g[4]].IsEnabled = [bool]$fl.Done
   }
   if ((Get-SigninOnWake) -eq 0) {
     $ui.SigninText.Text = T 'signin_ok'
@@ -965,6 +968,14 @@ function Set-Skip([string]$dir, [bool]$on) {
   else { Remove-Item $f -ErrorAction SilentlyContinue }
   Update-All
 }
+# 取消今天的「已完成」：删掉 done-今天.flag，晚上补跑就会再跑
+function Clear-Done([string]$dir, [string]$name) {
+  if (-not (Confirm-Msg ((T 'q_undone') -f $name))) { return }
+  Remove-Item (Join-Path $dir ("done-{0}.flag" -f (Get-Date).ToString('yyyy-MM-dd'))) -ErrorAction SilentlyContinue
+  Update-All
+}
+$ui.BgiUndone.Add_Click({ Invoke-Safe { Clear-Done $BgiDir (T 'genshin') } })
+$ui.ZzzUndone.Add_Click({ Invoke-Safe { Clear-Done $ZzzDir (T 'zzz') } })
 $ui.BgiSkip.Add_Click({ Invoke-Safe { Set-Skip $BgiDir $true } })
 $ui.BgiUnskip.Add_Click({ Invoke-Safe { Set-Skip $BgiDir $false } })
 $ui.ZzzSkip.Add_Click({ Invoke-Safe { Set-Skip $ZzzDir $true } })
