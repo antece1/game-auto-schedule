@@ -83,6 +83,32 @@ if ((Test-Path $push) -and (Test-Path $py)) {
     Write-Log 'push_plan.py or OneDragon python not found; charge plan left as it was'
 }
 
+# Time limit for the one-dragon run, so a stuck run (e.g. world patrol walking in circles) can not
+# block the PC or the Genshin run forever. If Genshin is scheduled after ZZZ in this slot
+# (C:\GameAuto\schedule.json), ZZZ must be closed by Genshin's start time; otherwise at most
+# $MaxRunMinutes. When the limit is reached, OneDragon and the game are closed and no done flag is written.
+$MaxRunMinutes = 120
+$stopAt = (Get-Date).AddMinutes($MaxRunMinutes)
+$stopWhy = "max $MaxRunMinutes min"
+try {
+    $cfg = Get-Content 'C:\GameAuto\schedule.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+    $c = if ($Backup) { $cfg.evening } else { $cfg.morning }
+    if ($c -and $c.bgiEnabled -and $c.bgiStart -and $c.zzzStart) {
+        $bp = ([string]$c.bgiStart).Split(':'); $zp = ([string]$c.zzzStart).Split(':')
+        $bMin = [int]$bp[0] * 60 + [int]$bp[1]; $zMin = [int]$zp[0] * 60 + [int]$zp[1]
+        if ($bMin -lt $zMin) { $bMin += 1440 }   # evening slot past midnight
+        $gap = $bMin - $zMin
+        if ($gap -gt 0 -and $gap -lt 720) {
+            $zAt = (Get-Date).Date.AddMinutes($zMin)
+            if ($zAt -gt (Get-Date).AddMinutes(60)) { $zAt = $zAt.AddDays(-1) }   # started after midnight
+            $bAt = $zAt.AddMinutes($gap)
+            # Only when Genshin's start is still at least 10 min away (a late manual start keeps the max limit).
+            if ($bAt -gt (Get-Date).AddMinutes(10) -and $bAt -lt $stopAt) { $stopAt = $bAt; $stopWhy = "Genshin starts at $($bAt.ToString('HH:mm'))" }
+        }
+    }
+} catch { Write-Log ('WARNING: could not read C:\GameAuto\schedule.json, using the max time limit: ' + $_.Exception.Message) }
+Write-Log ('time limit: OneDragon is closed at {0} if it has not finished ({1})' -f $stopAt.ToString('HH:mm'), $stopWhy)
+
 if ($DryRun) {
     Write-Log 'Dry run: would now start python -m zzz_od.application.zzz_application_launcher --close-game'
     exit 0
@@ -109,9 +135,28 @@ Start-Sleep -Seconds 3
 Set-Location $root
 $env:PYTHONPATH = "$root\src"
 Write-Log 'Starting ZZZ OneDragon (antece): python -m zzz_od.application.zzz_application_launcher --close-game'
-& "$root\.venv\Scripts\python.exe" -m zzz_od.application.zzz_application_launcher --close-game
-$code = $LASTEXITCODE
-Write-Log ('ZZZ OneDragon finished, exit code ' + $code)
+$od = Start-Process -FilePath "$root\.venv\Scripts\python.exe" -ArgumentList '-m', 'zzz_od.application.zzz_application_launcher', '--close-game' -WorkingDirectory $root -NoNewWindow -PassThru
+$null = $od.Handle   # keep the handle, so ExitCode can be read after the process ends
+$timedOut = $false
+while (-not $od.HasExited) {
+    if ((Get-Date) -ge $stopAt) { $timedOut = $true; break }
+    Start-Sleep -Seconds 10
+}
+if ($timedOut) {
+    Write-Log ('TIME LIMIT reached ({0}): closing OneDragon and the game' -f $stopWhy)
+    & taskkill.exe /PID $od.Id /T /F 2>&1 | Out-Null
+    foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -like "$root\*" })) {
+        Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    Start-Sleep -Seconds 2
+    foreach ($p in @(Get-Process -Name 'ZenlessZoneZero' -ErrorAction SilentlyContinue)) { Close-Process $p }
+    $code = 1
+    Write-Log 'ZZZ OneDragon stopped by the time limit (not finished)'
+} else {
+    $od.WaitForExit()
+    $code = $od.ExitCode
+    Write-Log ('ZZZ OneDragon finished, exit code ' + $code)
+}
 if ($code -eq 0) {
     Set-Content -Path $doneFlag -Value ('finished ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) -Encoding ascii
     Write-Log "wrote $doneFlag"
