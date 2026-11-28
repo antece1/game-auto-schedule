@@ -24,7 +24,7 @@ The interface is in **English by default**. Click **中文** in the top-right co
 
 - Wake-up = 5 min before the first game; sync = 5 min before ZZZ.
 - Either game can go first. ZZZ closes Genshin when it starts; when ZZZ goes first, Genshin waits until the ZZZ run has finished (**After ZZZ** / **After Genshin** set the second start time for you).
-- ZZZ has a time limit, so a stuck run cannot go on forever: when Genshin is scheduled after ZZZ, ZZZ OneDragon and the game are closed at Genshin's start time; otherwise after at most 120 min. A run stopped this way does not count as finished, so the evening backup runs it again.
+- ZZZ has a time limit of 180 min, so a stuck run cannot go on forever: after that, ZZZ OneDragon and the game are closed. A run stopped this way does not count as finished, so the evening backup runs it again. A Genshin run scheduled after ZZZ waits until ZZZ has ended.
 - A game counts as finished when its script writes `done-YYYY-MM-DD.flag`. **Skip today** writes `skip-YYYY-MM-DD.flag`.
 - **Sleep when done** (one checkbox per part): after the runs, once nobody has used the PC for 5 minutes, it goes to sleep, even if it was already on. With the box off, the PC only goes back to sleep if it was woken up for the runs.
 - The evening backup may run past midnight (for example 22:30 for 180 min, until 01:30), as long as it ends before the next morning's wake-up.

@@ -51,13 +51,13 @@ if (Get-Process -Name LogonUI -ErrorAction SilentlyContinue) {
 
 # ZZZ first, then Genshin: if a ZZZ run is still going, wait for it (at most $ZzzWaitMax min),
 # so the two games never run at the same time. Genshin then still gets its full $RunMinutes.
-# ZZZ-Auto.ps1 itself closes ZZZ at Genshin's start time, so this wait is normally only seconds.
+# ZZZ-Auto.ps1 closes ZZZ after at most 180 min, so this wait ends by then.
 $zzzTasks = 'ZZZ OneDragon Daily 2330', 'ZZZ OneDragon Backup'
 function Test-ZzzRunning {
   foreach ($n in $zzzTasks) { if ((Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue).State -eq 'Running') { return $true } }
   $false
 }
-$ZzzWaitMax = 30
+$ZzzWaitMax = 190
 if (Test-ZzzRunning) {
   Write-Log "ZZZ is still running: waiting for it to finish (at most $ZzzWaitMax min)"
   $giveUp = (Get-Date).AddMinutes($ZzzWaitMax)
