@@ -35,6 +35,7 @@ $Str = @{
   p_midnight     = @('{0}：原神会跑过午夜，请提前开始或缩短时间。', '{0}: Genshin would run past midnight. Start earlier or make the run shorter.')
   p_overlap      = @('{0}：绝区零 {1} 开始时会先关掉原神，原神只能跑 {2} 分钟（设的是 {3} 分钟）。可以点「紧接原神」。', '{0}: ZZZ starts at {1} and closes Genshin first, so Genshin only gets {2} min (set to {3} min). Click "After Genshin".')
   p_nextday      = @('晚上补跑要到第二天 {0} 才结束，撞上了第二天早上 {1} 的唤醒。请提前开始或缩短时间。', 'The evening backup only ends at {0} the next day, which runs into the next morning''s wake-up at {1}. Start earlier or make the run shorter.')
+  p_overlap_zzz  = @('{0}：原神 {1} 开始时，绝区零估计要到 {2} 才跑完。原神会先等绝区零跑完再开始，所以可能会晚开始。可以点「紧接绝区零」。', '{0}: when Genshin starts at {1}, ZZZ is expected to run until about {2}. Genshin waits for ZZZ to finish first, so it may start late. Click "After ZZZ".')
   p_order        = @('晚上补跑要排在早上之后：晚上 {0} 就唤醒了，但早上要到约 {1} 才跑完。', 'The evening backup must come after the morning run: the evening wake-up is at {0}, but the morning run only ends around {1}.')
   no_conflict    = @('✓ 时间安排没有冲突。', '✓ No time conflicts.')
   # 色块状态
@@ -77,6 +78,9 @@ $Str = @{
   run_for        = @('跑', 'run')
   minutes        = @('分钟', 'min')
   chain          = @('紧接原神', 'After Genshin')
+  chain_zzz      = @('紧接绝区零', 'After ZZZ')
+  chain_zzz_tip  = @('原神改到绝区零（按估计时长）跑完之后开始', 'Start Genshin right after ZZZ ends (estimated)')
+  chain_tip      = @('绝区零改到原神跑完之后开始', 'Start ZZZ right after Genshin ends')
   sleep_after    = @('跑完睡眠', 'Sleep when done')
   sleep_tip      = @('勾上：跑完后没人用电脑 5 分钟，就让电脑睡眠（电脑本来开着也会睡）。不勾：只有电脑是被唤醒来跑的，才会睡回去。',
                      'On: after the runs, once nobody has used the PC for 5 min, it goes to sleep (even if it was already on). Off: it only goes back to sleep if it was woken up for the runs.')
@@ -105,6 +109,7 @@ $Str = @{
   open_folder    = @('打开所在文件夹', 'Open folder')
   # 画图
   zzz_label      = @('{0} 起 · 约 {1} 分钟', 'from {0} · about {1} min')
+  overlap_tip_zzz = @('原神开始时绝区零可能还没跑完，原神会等它跑完再开始', 'ZZZ may still be running when Genshin starts; Genshin waits for it')
   overlap_tip    = @('绝区零开始时会关掉原神', 'ZZZ closes Genshin when it starts')
   overlap        = @('⚠ 冲突', '⚠ Overlap')
   mark_wake      = @('唤醒 {0}', 'Wake {0}')
@@ -244,6 +249,16 @@ function Get-LastMin($s, $d) {
   if ($s.zzzEnabled) { $m = [Math]::Max($m, $d.zzzEnd) }
   $m
 }
+# 两个游戏的时间重叠。先原神：绝区零开始时会关掉原神。先绝区零：原神开始时绝区零（按估计时长）可能还没跑完，原神会等它跑完。
+function Get-Overlap($s, $d) {
+  if (-not ($s.bgiEnabled -and $s.zzzEnabled)) { return $null }
+  if ($d.zzzStart -lt $d.bgiStart) {
+    if ($d.bgiStart -lt $d.zzzEnd) { return @{ ZzzFirst = $true; A = $d.bgiStart; B = $d.zzzEnd; Tip = 'overlap_tip_zzz' } }
+    return $null
+  }
+  if ($d.zzzStart -lt $d.bgiEnd) { return @{ ZzzFirst = $false; A = $d.zzzStart; B = $d.bgiEnd; Tip = 'overlap_tip' } }
+  $null
+}
 function Get-Problems($sch) {
   $list = New-Object System.Collections.Generic.List[object]
   $names = @{ morning = (T 'morning'); evening = (T 'evening_backup') }
@@ -253,9 +268,13 @@ function Get-Problems($sch) {
     if ($d.wake -lt 0 -or ($s.zzzEnabled -and $d.sync -lt 0)) { $list.Add(@{ L = 'error'; T = ((T 'p_early') -f $n) }) }
     # 早上那段不能跨午夜；晚上补跑可以跑到第二天凌晨（下面再查会不会撞上第二天早上）
     if ($slot -eq 'morning' -and $s.bgiEnabled -and $d.bgiEnd -gt 1440) { $list.Add(@{ L = 'error'; T = ((T 'p_midnight') -f $n) }) }
-    if ($s.bgiEnabled -and $s.zzzEnabled -and $d.zzzStart -lt $d.bgiEnd) {
+    $ov = Get-Overlap $s $d
+    if ($ov -and -not $ov.ZzzFirst) {
       $left = [Math]::Max(0, $d.zzzStart - $d.bgiStart)
       $list.Add(@{ L = 'warn'; T = ((T 'p_overlap') -f $n, (Format-Min $d.zzzStart), $left, $s.bgiMinutes) })
+    }
+    if ($ov -and $ov.ZzzFirst) {
+      $list.Add(@{ L = 'warn'; T = ((T 'p_overlap_zzz') -f $n, (Format-Min $d.bgiStart), (Format-Min $d.zzzEnd)) })
     }
   }
   $m = $sch.morning; $e = $sch.evening; $dm = Get-Derived $m; $de = Get-Derived $e
@@ -468,10 +487,11 @@ $xamlText = @'
                 <WrapPanel Margin="0,12,0,10">
                   <CheckBox x:Name="MBgiOn" Content="{{genshin}}"/>
                   <TextBlock Text="{{start}}" Margin="8,0,0,0"/><ComboBox x:Name="MBgiStart"/>
-                  <TextBlock Text="{{run_for}}"/><ComboBox x:Name="MBgiMin" MinWidth="62"/><TextBlock Text="{{minutes}}" Margin="0,0,26,0"/>
+                  <TextBlock Text="{{run_for}}"/><ComboBox x:Name="MBgiMin" MinWidth="62"/><TextBlock Text="{{minutes}}" Margin="0,0,8,0"/>
+                  <Button x:Name="MBgiChain" Content="{{chain_zzz}}" Padding="8,3" Margin="0,0,22,0" ToolTip="{{chain_zzz_tip}}"/>
                   <CheckBox x:Name="MZzzOn" Content="{{zzz}}"/>
                   <TextBlock Text="{{start}}" Margin="8,0,0,0"/><ComboBox x:Name="MZzzStart"/>
-                  <Button x:Name="MChain" Content="{{chain}}" Padding="8,3"/>
+                  <Button x:Name="MChain" Content="{{chain}}" Padding="8,3" ToolTip="{{chain_tip}}"/>
                   <CheckBox x:Name="MSleep" Content="{{sleep_after}}" Margin="18,0,0,0" ToolTip="{{sleep_tip}}"/>
                 </WrapPanel>
                 <Border BorderBrush="#EEF1F5" BorderThickness="1" CornerRadius="8" Background="#FAFBFC">
@@ -488,10 +508,11 @@ $xamlText = @'
                 <WrapPanel Margin="0,12,0,10">
                   <CheckBox x:Name="EBgiOn" Content="{{genshin}}"/>
                   <TextBlock Text="{{start}}" Margin="8,0,0,0"/><ComboBox x:Name="EBgiStart"/>
-                  <TextBlock Text="{{run_for}}"/><ComboBox x:Name="EBgiMin" MinWidth="62"/><TextBlock Text="{{minutes}}" Margin="0,0,26,0"/>
+                  <TextBlock Text="{{run_for}}"/><ComboBox x:Name="EBgiMin" MinWidth="62"/><TextBlock Text="{{minutes}}" Margin="0,0,8,0"/>
+                  <Button x:Name="EBgiChain" Content="{{chain_zzz}}" Padding="8,3" Margin="0,0,22,0" ToolTip="{{chain_zzz_tip}}"/>
                   <CheckBox x:Name="EZzzOn" Content="{{zzz}}"/>
                   <TextBlock Text="{{start}}" Margin="8,0,0,0"/><ComboBox x:Name="EZzzStart"/>
-                  <Button x:Name="EChain" Content="{{chain}}" Padding="8,3"/>
+                  <Button x:Name="EChain" Content="{{chain}}" Padding="8,3" ToolTip="{{chain_tip}}"/>
                   <CheckBox x:Name="ESleep" Content="{{sleep_after}}" Margin="18,0,0,0" ToolTip="{{sleep_tip}}"/>
                 </WrapPanel>
                 <Border BorderBrush="#EEF1F5" BorderThickness="1" CornerRadius="8" Background="#FAFBFC">
@@ -579,8 +600,8 @@ $xamlText = [regex]::Replace($xamlText, '\{\{(\w+)\}\}', { param($mt) [System.Se
 [xml]$xaml = $xamlText
 $win = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
 $ui = @{}
-foreach ($n in 'ClockText', 'StateBadge', 'StateText', 'LangBtn', 'Tabs', 'MDerived', 'EDerived', 'MBgiOn', 'MBgiStart', 'MBgiMin', 'MZzzOn', 'MZzzStart', 'MChain', 'MSleep', 'MCanvas',
-               'EBgiOn', 'EBgiStart', 'EBgiMin', 'EZzzOn', 'EZzzStart', 'EChain', 'ESleep', 'ECanvas', 'Problems', 'ApplyBtn', 'RevertBtn', 'DefaultBtn',
+foreach ($n in 'ClockText', 'StateBadge', 'StateText', 'LangBtn', 'Tabs', 'MDerived', 'EDerived', 'MBgiOn', 'MBgiStart', 'MBgiMin', 'MZzzOn', 'MZzzStart', 'MChain', 'MBgiChain', 'MSleep', 'MCanvas',
+               'EBgiOn', 'EBgiStart', 'EBgiMin', 'EZzzOn', 'EZzzStart', 'EChain', 'EBgiChain', 'ESleep', 'ECanvas', 'Problems', 'ApplyBtn', 'RevertBtn', 'DefaultBtn',
                'BgiToday', 'BgiSkip', 'BgiUnskip', 'BgiUndone', 'BgiRun', 'ZzzToday', 'ZzzSkip', 'ZzzUnskip', 'ZzzUndone', 'ZzzRun', 'SigninBtn', 'SigninText', 'RefreshBtn', 'TaskList',
                'LogPick', 'LogRefresh', 'LogOpen', 'LogBox') {
   $ui[$n] = $win.FindName($n)
@@ -691,10 +712,11 @@ function Draw-Slot($cv, [string]$slot, $sch) {
     }
   }
 
-  # 原神和绝区零重叠 = 冲突
-  if ($s.bgiEnabled -and $s.zzzEnabled -and $d.zzzStart -lt $d.bgiEnd) {
-    $x1 = TX ([Math]::Max($d.zzzStart, $d.bgiStart)); $x2 = TX $d.bgiEnd
-    Add-Rect $cv $x1 ($yB - 3) ($x2 - $x1) ($yZ + $h - $yB + 6) (New-Brush $C.miss 0.16) (New-Brush $C.miss) 1.5 4 (T 'overlap_tip')
+  # 原神和绝区零重叠 = 冲突（两种顺序：先原神 / 先绝区零）
+  $ov = Get-Overlap $s $d
+  if ($ov) {
+    $x1 = TX $ov.A; $x2 = TX $ov.B
+    Add-Rect $cv $x1 ($yB - 3) ($x2 - $x1) ($yZ + $h - $yB + 6) (New-Brush $C.miss 0.16) (New-Brush $C.miss) 1.5 4 (T $ov.Tip)
     Add-Text $cv (($x1 + $x2) / 2) 6 (T 'overlap') (New-Brush $C.miss) 12 $true 0 'Center'
   }
 
@@ -806,6 +828,7 @@ function Update-Schedule {
     $ui["${k}BgiMin"].IsEnabled = [bool]$s.bgiEnabled
     $ui["${k}ZzzStart"].IsEnabled = [bool]$s.zzzEnabled
     $ui["${k}Chain"].IsEnabled = [bool]($s.zzzEnabled -and $s.bgiEnabled)
+    $ui["${k}BgiChain"].IsEnabled = [bool]($s.zzzEnabled -and $s.bgiEnabled)
   }
   Draw-Slot $ui.MCanvas 'morning' $sch
   Draw-Slot $ui.ECanvas 'evening' $sch
@@ -913,6 +936,16 @@ function Set-Chain([string]$k) {
   if ($end -ge 1440) { Show-Msg (T 'no_chain'); return }
   Set-Combo $ui["${k}ZzzStart"] (Format-Min $end)
 }
+# 原神紧接绝区零：原神开始 = 绝区零开始 + 估计时长，取整到 5 分钟
+function Set-ChainZzz([string]$k) {
+  $s = Get-UiSlot $k
+  $end = (ConvertTo-Min $s.zzzStart) + $script:Est
+  $end = [int]([Math]::Ceiling($end / 5) * 5)
+  if ($end -ge 1440) { Show-Msg (T 'no_chain'); return }
+  Set-Combo $ui["${k}BgiStart"] (Format-Min $end)
+}
+$ui.MBgiChain.Add_Click({ Invoke-Safe { Set-ChainZzz 'M' } })
+$ui.EBgiChain.Add_Click({ Invoke-Safe { Set-ChainZzz 'E' } })
 $ui.MChain.Add_Click({ Invoke-Safe { Set-Chain 'M' } })
 $ui.EChain.Add_Click({ Invoke-Safe { Set-Chain 'E' } })
 $ui.RevertBtn.Add_Click({ Invoke-Safe { Set-UiSchedule $script:Saved; Update-Schedule } })

@@ -22,7 +22,8 @@ The interface is in **English by default**. Click **中文** in the top-right co
 | 08:30 | ZZZ OneDragon Daily 2330 | `ZZZ-Auto.ps1`: closes Genshin, runs ZZZ OneDragon, closes the game |
 | 22:25 – 23:05 | the same four jobs as "Backup" | run only for a game whose morning run did not finish |
 
-- Wake-up = 5 min before the first game; sync = 5 min before ZZZ. ZZZ closes Genshin when it starts.
+- Wake-up = 5 min before the first game; sync = 5 min before ZZZ.
+- Either game can go first. ZZZ closes Genshin when it starts; when ZZZ goes first, Genshin waits until the ZZZ run has finished (**After ZZZ** / **After Genshin** set the second start time for you).
 - A game counts as finished when its script writes `done-YYYY-MM-DD.flag`. **Skip today** writes `skip-YYYY-MM-DD.flag`.
 - **Sleep when done** (one checkbox per part): after the runs, once nobody has used the PC for 5 minutes, it goes to sleep, even if it was already on. With the box off, the PC only goes back to sleep if it was woken up for the runs.
 - The evening backup may run past midnight (for example 22:30 for 180 min, until 01:30), as long as it ends before the next morning's wake-up.

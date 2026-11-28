@@ -150,7 +150,7 @@ try {
     Register-Xml $wakeName (New-TaskXml $sid 'LeastPrivilege' $conhost ("--headless `"$ps`" -NoProfile -ExecutionPolicy Bypass -File `"$root\PC-Wake.ps1`" -Slot $slot") $root $wake ($bgiOn -or $zzzOn) 'PT8H' 7 "GameAuto: wakes the PC for the $slot game runs and keeps it awake (C:\GameAuto\PC-Wake.ps1).") "$(Get-Hm $wake) on=$($bgiOn -or $zzzOn)"
 
     $bgiName = if ($slot -eq 'Morning') { 'BetterGI OneDragon Morning' } else { 'BetterGI OneDragon Backup' }
-    Register-Xml $bgiName (New-TaskXml $sid 'HighestAvailable' $ps ("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"C:\BetterGI-Auto\BetterGI-Auto.ps1`" -RunMinutes $bm$backup") 'C:\BetterGI-Auto' $b $bgiOn ("PT{0}M" -f ($bm + 15)) 4 "GameAuto: BetterGI one-dragon for $bm min ($slot$(if ($backup) { ', only if the morning run did not finish' }))." ) "$(Get-Hm $b) for $bm min on=$bgiOn"
+    Register-Xml $bgiName (New-TaskXml $sid 'HighestAvailable' $ps ("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"C:\BetterGI-Auto\BetterGI-Auto.ps1`" -RunMinutes $bm$backup") 'C:\BetterGI-Auto' $b $bgiOn ("PT{0}M" -f ($bm + 195)) 4 "GameAuto: BetterGI one-dragon for $bm min ($slot$(if ($backup) { ', only if the morning run did not finish' }))." ) "$(Get-Hm $b) for $bm min on=$bgiOn"
 
     if ($slot -eq 'Morning') {
       Update-Existing 'auto-zzz HoYoLAB sync 2300' $sync $zzzOn "$(Get-Hm $sync) on=$zzzOn" { New-TaskXml $sid 'LeastPrivilege' $conhost ("--headless `"$antece\.venv\Scripts\python.exe`" -I `"$antece\tools\planner\hoyolab_sync.py`"") $antece $sync $zzzOn 'PT10M' 7 'auto-zzz: read HoYoLAB account data, update planner state and GitHub Pages (before the morning ZZZ run).' }

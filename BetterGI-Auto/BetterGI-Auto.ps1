@@ -2,6 +2,7 @@
 # GameAuto, C:\GameAuto\GameAuto.ps1, which registers these jobs via C:\GameAuto\Apply-Schedule.ps1):
 #   "BetterGI OneDragon Morning"  normal run (default 08:00)
 #   "BetterGI OneDragon Backup"   evening run with -Backup (default 22:30), only if today's run did not finish
+# If a ZZZ run is still going (ZZZ scheduled first), waits for it to finish first.
 # Starts BetterGI one-dragon (selected config), lets it run for $RunMinutes minutes,
 # then closes BetterGI and the Genshin client. Log: C:\BetterGI-Auto\BetterGI-Auto.log
 # Flags in this folder (old ones are deleted automatically):
@@ -46,6 +47,21 @@ if (Get-Process -Name LogonUI -ErrorAction SilentlyContinue) {
   Write-Log "screen is locked (LogonUI running): BetterGI cannot control the game, not running now"
   Write-Log "=== end (locked) ==="
   return
+}
+
+# ZZZ first, then Genshin: if a ZZZ run is still going, wait for it (at most $ZzzWaitMax min),
+# so the two games never run at the same time. Genshin then still gets its full $RunMinutes.
+$zzzTasks = 'ZZZ OneDragon Daily 2330', 'ZZZ OneDragon Backup'
+function Test-ZzzRunning {
+  foreach ($n in $zzzTasks) { if ((Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue).State -eq 'Running') { return $true } }
+  $false
+}
+$ZzzWaitMax = 180
+if (Test-ZzzRunning) {
+  Write-Log "ZZZ is still running: waiting for it to finish (at most $ZzzWaitMax min)"
+  $giveUp = (Get-Date).AddMinutes($ZzzWaitMax)
+  while ((Test-ZzzRunning) -and ((Get-Date) -lt $giveUp)) { if ($DryRun) { break }; Start-Sleep -Seconds 30 }
+  if (Test-ZzzRunning) { Write-Log "WARNING: ZZZ still running after $ZzzWaitMax min, starting BetterGI anyway" } else { Write-Log 'ZZZ finished, starting BetterGI now' }
 }
 
 if ($DryRun) {

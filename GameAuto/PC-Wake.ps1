@@ -99,9 +99,10 @@ if (Get-Process -Name LogonUI -ErrorAction SilentlyContinue) {
 }
 
 while ((Get-Date) -lt $waitUntil) { Start-Sleep -Seconds 30 }
-if ($needZzz) {
-  while (((Get-Date) -lt $hardStop) -and ((Get-ScheduledTask -TaskName $zzzTask -ErrorAction SilentlyContinue).State -eq 'Running')) { Start-Sleep -Seconds 30 }
-}
+# Keep waiting while either game job still runs (Genshin may start late when it waits for ZZZ).
+$bgiTask = if ($evening) { 'BetterGI OneDragon Backup' } else { 'BetterGI OneDragon Morning' }
+function Test-Running([string]$n) { (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue).State -eq 'Running' }
+while (((Get-Date) -lt $hardStop) -and (($needZzz -and (Test-Running $zzzTask)) -or ($needBgi -and (Test-Running $bgiTask)))) { Start-Sleep -Seconds 30 }
 [void][PcWake]::SetThreadExecutionState($ES_CONTINUOUS)
 Write-Log 'runs are over: released keep-awake'
 
