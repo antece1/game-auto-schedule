@@ -25,7 +25,7 @@ The interface is in **English by default**. Click **中文** in the top-right co
 - Wake-up = 5 min before the first game; sync = 5 min before ZZZ.
 - Either game can go first. ZZZ closes Genshin when it starts; when ZZZ goes first, Genshin waits until the ZZZ run has finished (**After ZZZ** / **After Genshin** set the second start time for you).
 - ZZZ has a time limit of 180 min, so a stuck run cannot go on forever: after that, ZZZ OneDragon and the game are closed. A run stopped this way does not count as finished, so the evening backup runs it again. A Genshin run scheduled after ZZZ waits until ZZZ has ended.
-- A game counts as finished when its script writes `done-YYYY-MM-DD.flag`. **Skip today** writes `skip-YYYY-MM-DD.flag`.
+- A game counts as finished when its script writes `done-YYYY-MM-DD.flag`. **Skip today** writes `skip-YYYY-MM-DD.flag`. ZZZ OneDragon exits with code 0 even when the run failed or was stopped with its hotkey, so the ZZZ script also reads OneDragon's `.log\log.txt` and writes the flag only if the run ended with success.
 - **Sleep when done** (one checkbox per part): after the runs, once nobody has used the PC for 5 minutes, it goes to sleep, even if it was already on. With the box off, the PC only goes back to sleep if it was woken up for the runs.
 - The evening backup may run past midnight (for example 22:30 for 180 min, until 01:30), as long as it ends before the next morning's wake-up.
 - The app checks the times for overlaps and problems before saving.
@@ -37,6 +37,7 @@ The interface is in **English by default**. Click **中文** in the top-right co
 - ZZZ OneDragon with its Python environment. The scripts use `C:\ZZZ-OneDragon-antece` — change `$root` in `ZZZ-Auto\ZZZ-Auto.ps1` and `ZZZ-Auto\Sync-Backup.ps1`, and `$antece` in `GameAuto\Apply-Schedule.ps1`, if yours is somewhere else.
 - The PC must **sleep** at night, not shut down.
 - Set **Settings → Accounts → Sign-in options → "If you've been away, when should Windows require you to sign in again?" → Never**. Otherwise a wake-up stops at the lock screen and the games cannot be controlled. The **Today** tab shows whether this is set.
+- Do not switch the monitor off with its power button while ZZZ runs. A DisplayPort monitor that is switched off can disconnect from Windows, and ZZZ OneDragon's mouse clicks (foreground mode) then no longer reach the game, while screenshots and keys still work. `ZZZ-Auto.log` notes when the monitor goes off during a run.
 
 ## Install
 

@@ -10,7 +10,8 @@
 # The times are set in the desktop app GameAuto (C:\GameAuto\GameAuto.ps1 -> Apply-Schedule.ps1).
 # Flags in this folder (old ones are deleted automatically):
 #   skip-YYYY-MM-DD.flag  skip that day completely
-#   done-YYYY-MM-DD.flag  written when the one-dragon exits with code 0; makes the backups skip
+#   done-YYYY-MM-DD.flag  written when the one-dragon exits with code 0 AND its log says the run
+#                         succeeded (not failed / stopped by hand); makes the backups skip
 # Since 2026-11-22 everything runs from the antece edition in C:\ZZZ-OneDragon-antece.
 # Keep this file ASCII-only (Windows PowerShell 5.1 misreads UTF-8 without BOM).
 param([switch]$Backup, [switch]$DryRun)
@@ -117,13 +118,78 @@ Start-Sleep -Seconds 3
 #    venv. The scheduled task already runs elevated, which the game needs for input.
 Set-Location $root
 $env:PYTHONPATH = "$root\src"
+
+# The launcher exits with code 0 even when the run failed or was stopped by hand (hotkey), so the
+# result is read from OneDragon's own log (.log\log.txt): the last line
+# "<zhiling>[ <yitiaolong> ] <zhixing chenggong / shibai>" of this run. Remember where the log ends now.
+$odLog = "$root\.log\log.txt"
+$odLogStart = if (Test-Path $odLog) { (Get-Item $odLog).Length } else { 0 }
+$runStart = Get-Date
+# "\u6307\u4ee4[ \u4e00\u6761\u9f99 ] \u6267\u884c\u6210\u529f/\u5931\u8d25" (written as \u escapes: this file must stay ASCII)
+$resultPattern = '\u6307\u4ee4\[ \u4e00\u6761\u9f99 \] \u6267\u884c(\u6210\u529f|\u5931\u8d25)[^\r\n]*'
+$okPattern = '\u6267\u884c\u6210\u529f'
+function Read-LogFrom([string]$path, [long]$offset) {
+    $fs = [System.IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+    try {
+        if ($offset -gt 0 -and $offset -le $fs.Length) { [void]$fs.Seek($offset, 'Begin') }
+        $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
+        $sr.ReadToEnd()
+    } finally { $fs.Close() }
+}
+# The one-dragon result line of this run, or $null if none was found.
+function Get-OneDragonResult {
+    try {
+        # log.txt is renamed to log.txt.YYYY-MM-DD at midnight: a run over midnight starts in that file
+        $rotated = @(Get-ChildItem -Path "$root\.log" -Filter 'log.txt.*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^log\.txt\.\d' -and $_.LastWriteTime -ge $runStart } | Sort-Object LastWriteTime)
+        $text = ''
+        if ($rotated.Count -gt 0) {
+            $text += Read-LogFrom $rotated[0].FullName $odLogStart
+            foreach ($f in ($rotated | Select-Object -Skip 1)) { $text += Read-LogFrom $f.FullName 0 }
+            if (Test-Path $odLog) { $text += Read-LogFrom $odLog 0 }
+        } elseif (Test-Path $odLog) {
+            $text = Read-LogFrom $odLog $odLogStart
+        }
+        $hits = [regex]::Matches($text, $resultPattern)
+        if ($hits.Count -eq 0) { return $null }
+        return $hits[$hits.Count - 1].Value
+    } catch {
+        Write-Log ('WARNING: could not read .log\log.txt: ' + $_)
+        return $null
+    }
+}
+
+# Number of monitors Windows sees as connected and on. Turning the monitor off with its power button
+# can disconnect it (DisplayPort); clicks then stop reaching the game. Logged so that can be seen.
+function Get-ActiveMonitorCount {
+    # With no monitor at all, WMI has no instances of this class and answers "Not supported"
+    # instead of an empty list, so that error means 0 monitors. Any other error gives -1.
+    try { @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorBasicDisplayParams -ErrorAction Stop | Where-Object { $_.Active }).Count }
+    catch {
+        if ($_.Exception.Message -match 'Not supported' -or "$($_.Exception.NativeErrorCode)" -eq 'NotSupported') { 0 }
+        else { $script:monitorError = $_.Exception.Message; -1 }
+    }
+}
+$monitors = Get-ActiveMonitorCount
+Write-Log ('active monitors at start: ' + $monitors)
+if ($monitors -lt 0) { Write-Log ('could not count monitors: ' + $script:monitorError) }
+if ($monitors -eq 0) { Write-Log 'WARNING: no monitor is connected/on: the game may not take clicks. Leave the monitor on (or let Windows turn the display off) instead of switching it off.' }
+$displayOff = ($monitors -eq 0)
+
 Write-Log 'Starting ZZZ OneDragon (antece): python -m zzz_od.application.zzz_application_launcher --close-game'
 $od = Start-Process -FilePath "$root\.venv\Scripts\python.exe" -ArgumentList '-m', 'zzz_od.application.zzz_application_launcher', '--close-game' -WorkingDirectory $root -NoNewWindow -PassThru
 $null = $od.Handle   # keep the handle, so ExitCode can be read after the process ends
 $timedOut = $false
+$tick = 0
 while (-not $od.HasExited) {
     if ((Get-Date) -ge $stopAt) { $timedOut = $true; break }
     Start-Sleep -Seconds 10
+    $tick++
+    if ($tick % 3 -eq 0) {
+        $m = Get-ActiveMonitorCount
+        if ($m -eq 0 -and -not $displayOff) { $displayOff = $true; Write-Log 'WARNING: the monitor was turned off / disconnected during the run' }
+        elseif ($m -gt 0 -and $displayOff) { $displayOff = $false; Write-Log ('monitor is on again (' + $m + ' active)') }
+    }
 }
 if ($timedOut) {
     Write-Log ('TIME LIMIT reached ({0}): closing OneDragon and the game' -f $stopWhy)
@@ -139,11 +205,20 @@ if ($timedOut) {
     $od.WaitForExit()
     $code = $od.ExitCode
     Write-Log ('ZZZ OneDragon finished, exit code ' + $code)
+    if ($code -eq 0) {
+        $result = Get-OneDragonResult
+        if ($null -eq $result) {
+            Write-Log 'could not find the one-dragon result in .log\log.txt: going by the exit code'
+        } elseif ($result -notmatch $okPattern) {
+            $code = 2
+            Write-Log ('one-dragon did NOT finish (failed or stopped by hand): ' + $result.Trim())
+        }
+    }
 }
 if ($code -eq 0) {
     Set-Content -Path $doneFlag -Value ('finished ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) -Encoding ascii
     Write-Log "wrote $doneFlag"
 } else {
-    Write-Log 'not writing the done flag (exit code not 0), so the evening backup will run again'
+    Write-Log 'not writing the done flag (run did not finish), so the evening backup will run again'
 }
 exit $code
