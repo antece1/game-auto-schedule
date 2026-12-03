@@ -7,7 +7,8 @@
 # then closes BetterGI and the Genshin client. Log: C:\BetterGI-Auto\BetterGI-Auto.log
 # Flags in this folder (old ones are deleted automatically):
 #   skip-YYYY-MM-DD.flag  skip that day completely (one-dragon was run by hand)
-#   done-YYYY-MM-DD.flag  written after a full run; makes the evening backup skip
+#   done-YYYY-MM-DD.flag  written after a run in which one-dragon started at least one task
+#                         (checked in BetterGI's own log); makes the evening backup skip
 # Keep this file ASCII-only (Windows PowerShell 5.1 misreads UTF-8 without BOM).
 param(
   [int]$RunMinutes = 30,
@@ -72,6 +73,46 @@ if ($DryRun) {
   return
 }
 
+# Did one-dragon actually run tasks? BetterGI writes "<one-dragon> task run: x/N" to its daily log
+# (log\better-genshin-impactYYYYMMDD.log) for each task it starts. If the game never reaches the
+# main screen (seen with the monitor switched off), no task starts, and the run must not count as done.
+$bgiLogDir = Join-Path (Split-Path $exe) 'log'
+function Get-BgiLogPath([datetime]$d) { Join-Path $bgiLogDir ('better-genshin-impact' + $d.ToString('yyyyMMdd') + '.log') }
+$runStart = Get-Date
+$bgiLogStart = 0L
+$p = Get-BgiLogPath $runStart
+if (Test-Path $p) { $bgiLogStart = (Get-Item $p).Length }
+$taskPattern = '\u4e00\u6761\u9f99\u4efb\u52a1\u6267\u884c: (\d+)/(\d+)'
+function Read-LogFrom([string]$path, [long]$offset) {
+  if (-not (Test-Path $path)) { return '' }
+  try {
+    $fs = [System.IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+    try {
+      if ($offset -gt $fs.Length) { $offset = 0 }
+      [void]$fs.Seek($offset, 'Begin')
+      $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
+      $sr.ReadToEnd()
+    } finally { $fs.Dispose() }
+  } catch { '' }
+}
+# Returns the last "x/N" task line of this run, or $null when no task started.
+function Get-LastTaskRun {
+  $text = Read-LogFrom (Get-BgiLogPath $runStart) $bgiLogStart
+  $now = Get-Date
+  if ($now.Date -ne $runStart.Date) { $text += Read-LogFrom (Get-BgiLogPath $now) 0 }
+  $m = [regex]::Matches($text, $taskPattern)
+  if ($m.Count -eq 0) { return $null }
+  $m[$m.Count - 1].Groups[1].Value + '/' + $m[$m.Count - 1].Groups[2].Value
+}
+# Number of monitors Windows sees as on (0 = switched off / disconnected; -1 = could not tell).
+function Get-ActiveMonitorCount {
+  try { @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorBasicDisplayParams -ErrorAction Stop | Where-Object { $_.Active }).Count }
+  catch { if ($_.Exception.Message -match 'Not supported' -or "$($_.Exception.NativeErrorCode)" -eq 'NotSupported') { 0 } else { -1 } }
+}
+$monitors = Get-ActiveMonitorCount
+Write-Log ('active monitors at start: ' + $monitors)
+if ($monitors -eq 0) { Write-Log 'WARNING: no monitor is on: Genshin may not get past the start screen. Leave the monitor on (or let Windows turn the display off) instead of switching it off.' }
+
 try {
   Start-Process -FilePath $exe -ArgumentList 'startOneDragon' -WorkingDirectory (Split-Path $exe) -ErrorAction Stop
   Write-Log "started BetterGI startOneDragon"
@@ -97,8 +138,12 @@ foreach ($n in $stopNames) {
     Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
   }
 }
+$lastTask = Get-LastTaskRun
+if ($lastTask) { Write-Log "one-dragon got to task $lastTask" }
 if ($lockedSeen) {
   Write-Log "screen was locked during the run: not writing the done flag (the evening backup will run again)"
+} elseif (-not $lastTask) {
+  Write-Log "one-dragon did not start any task (the game never reached the main screen?): not writing the done flag (the evening backup will run again)"
 } else {
   Set-Content -Path $doneFlag -Value ("finished " + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) -Encoding ascii
   Write-Log "wrote $doneFlag"
